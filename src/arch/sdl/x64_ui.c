@@ -183,6 +183,7 @@ static const ui_menu_entry_t x64_main_menu[] = {
 #include "util.h"
 #include "snapshot.h"
 #include "log.h"
+#include "tape.h"
 #include <stdio.h>
 
 #define QM_MAX_DISKS 16
@@ -604,8 +605,25 @@ static UI_MENU_CALLBACK(qm_insert_disk_callback)
     char *name;
 
     if (activated) {
-        name = sdl_ui_file_selection_dialog("Insert disk in drive 8", FILEREQ_MODE_CHOOSE_FILE);
+        name = sdl_ui_file_selection_dialog("Insert disk or tape", FILEREQ_MODE_CHOOSE_FILE);
         if (name != NULL) {
+            const char *ext = strrchr(name, '.');
+            if (ext != NULL && (!strcasecmp(ext, ".t64") || !strcasecmp(ext, ".tap"))) {
+                /* tape: put it in the datasette; PLAY is pressed automatically
+                   when the game asks for it */
+                if (!strcasecmp(ext, ".t64")) {
+                    /* .t64 files hold programs, not tape signals: they can
+                       only be loaded through VICE's kernal traps */
+                    resources_set_int("VirtualDevices", 1);
+                }
+                if (tape_image_attach(1, name) < 0) {
+                    ui_error("Cannot attach this tape image.");
+                } else if (qm_game == NULL) {
+                    qm_set_game(name);
+                }
+                lib_free(name);
+                return sdl_menu_text_exit_ui;
+            }
             if (file_system_attach_disk(8, name) < 0) {
                 ui_error("Cannot attach this disk image.");
             } else {
@@ -742,7 +760,7 @@ static const ui_menu_entry_t x64_quick_menu[] = {
       MENU_ENTRY_DIALOG,
       qm_load_game_callback,
       NULL },
-    { "Insert disk",
+    { "Insert disk/tape",
       MENU_ENTRY_DIALOG,
       qm_insert_disk_callback,
       NULL },

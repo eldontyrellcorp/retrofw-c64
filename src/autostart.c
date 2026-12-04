@@ -962,9 +962,35 @@ static void advance_inject(void)
 
 /* Execute the actions for the current `autostartmode', advancing to the next
    mode if necessary.  */
+#ifdef RETROFW
+/* No datasette buttons on a handheld: when the C64 asks to "PRESS PLAY ON
+   TAPE" and a tape image is attached, press play for the user (for tapes
+   attached from the menus, or a LOAD typed by hand; autostart already does
+   this itself). */
+static void retrofw_tape_autoplay(void)
+{
+    static int frames = 0;
+
+    if (tape_image_dev1 == NULL || tape_image_dev1->name == NULL || pnt < 0) {
+        return;
+    }
+    if (++frames < 10) {         /* a few checks per second are enough */
+        return;
+    }
+    frames = 0;
+    if (check("PRESS PLAY ON TAPE", AUTOSTART_NOWAIT_BLINK) == YES) {
+        log_message(autostart_log, "Pressing PLAY on the datasette.");
+        datasette_control(DATASETTE_CONTROL_START);
+    }
+}
+#endif
+
 void autostart_advance(void)
 {
     if (!autostart_enabled) {
+#ifdef RETROFW
+        retrofw_tape_autoplay();
+#endif
         return;
     }
 
