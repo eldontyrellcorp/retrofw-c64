@@ -19,7 +19,7 @@ if [ ! -f src/Makefile ] || [ "$RECONFIGURE" = 1 ]; then
     --disable-hardsid --disable-parsid --disable-ssi2001
 fi
 make -C src/arch/sdl && make -C src/c64 && make -C src x64
-P=build/retrofw/ipk; rm -rf $P; mkdir -p $P/root/home/retrofw/emus/vice \
+P=build/retrofw/ipk; rm -rf $P; mkdir -p $P/root/home/retrofw/emus/vice/saves $P/root/home/retrofw/emus/vice/tmp \
   $P/root/home/retrofw/apps/gmenu2x/sections/emulators $P/root/home/retrofw/apps/gmenu2x/sections/emulators.systems
 cp src/x64 $P/root/home/retrofw/emus/vice/x64 && llvm-strip $P/root/home/retrofw/emus/vice/x64 2>/dev/null || strip $P/root/home/retrofw/emus/vice/x64 2>/dev/null || true
 cp build/retrofw/vice/x64.dge build/retrofw/vice/sdl-vicerc build/retrofw/vice/vice.png $P/root/home/retrofw/emus/vice/

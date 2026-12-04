@@ -181,6 +181,9 @@ static const ui_menu_entry_t x64_main_menu[] = {
 #include "uiapi.h"
 #include "uifilereq.h"
 #include "util.h"
+#include "snapshot.h"
+#include "log.h"
+#include <stdio.h>
 
 #define QM_MAX_DISKS 16
 
@@ -284,13 +287,22 @@ static void qm_set_game(const char *path)
     }
 }
 
+/* State file for the current game: <emulator>/saves/<game>.vsf. The game
+   name is made safe for the FAT file system of the SD card (no : ? * etc). */
 static char *qm_state_file(void)
 {
     char *dir = util_concat(archdep_boot_path(), "/saves", NULL);
-    char *name;
+    char *game = lib_stralloc(qm_game ? qm_game : "snapshot");
+    char *p, *name;
 
+    for (p = game; *p; p++) {
+        if (strchr("\\/:*?\"<>|", *p) || (unsigned char)*p < 32) {
+            *p = '_';
+        }
+    }
     mkdir(dir, 0755);
-    name = util_concat(dir, "/", qm_game ? qm_game : "snapshot", ".vsf", NULL);
+    name = util_concat(dir, "/", game, ".vsf", NULL);
+    lib_free(game);
     lib_free(dir);
     return name;
 }
@@ -366,13 +378,28 @@ static UI_MENU_CALLBACK(qm_save_state_callback)
     char *name;
 
     if (activated) {
+        char *tmp;
+
         name = qm_state_file();
-        if (machine_write_snapshot(name, 0, 1, 0) < 0) {
-            ui_error("Cannot save the state.");
+        tmp = util_concat(name, ".new", NULL);
+        /* No disk or ROM images inside the state: they stay attached, and
+           the state stays small and quick to write to the SD card. Write a
+           new file first so a failed save never destroys the previous one. */
+        if (machine_write_snapshot(tmp, 0, 0, 0) < 0) {
+            log_error(LOG_DEFAULT, "Quick menu: cannot write state %s", tmp);
+            remove(tmp);
+            snapshot_display_error();
         } else {
             sync();
-            ui_message("State saved.");
+            remove(name);
+            if (rename(tmp, name) != 0) {
+                ui_error("Cannot save the state.");
+            } else {
+                sync();
+                ui_message("State saved.");
+            }
         }
+        lib_free(tmp);
         lib_free(name);
     }
     return NULL;
@@ -390,9 +417,11 @@ static UI_MENU_CALLBACK(qm_load_state_callback)
             return NULL;
         }
         if (machine_read_snapshot(name, 0) < 0) {
-            ui_error("Cannot load the state.");
+            /* VICE resets the C64 after a failed load; show the reason */
+            log_error(LOG_DEFAULT, "Quick menu: cannot load state %s", name);
+            snapshot_display_error();
             lib_free(name);
-            return NULL;
+            return sdl_menu_text_exit_ui;
         }
         lib_free(name);
         return sdl_menu_text_exit_ui;
@@ -508,6 +537,12 @@ int c64ui_init(void)
 
 #ifdef RETROFW
     sdl_ui_set_menu_params = x64ui_set_menu_params;
+    {
+        /* VICE puts its temporary files in <emulator>/tmp */
+        char *tmpdir = util_concat(archdep_boot_path(), "/tmp", NULL);
+        mkdir(tmpdir, 0755);
+        lib_free(tmpdir);
+    }
 #else
     sdl_ui_set_menu_params = NULL;
 #endif
