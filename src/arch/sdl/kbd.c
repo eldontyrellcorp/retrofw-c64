@@ -468,6 +468,14 @@ ui_menu_action_t sdlkbd_press(SDLKey key, SDLMod mod)
         return retval;
     }
 
+#ifdef RETROFW
+    {
+        extern int retrofw_button_event(int key, int pressed);
+        if (retrofw_button_event((int)key, 1)) {
+            return retval;
+        }
+    }
+#endif
     keyboard_key_pressed((unsigned long)key);
     return retval;
 }
@@ -491,6 +499,14 @@ ui_menu_action_t sdlkbd_release(SDLKey key, SDLMod mod)
         return retval + MENU_ACTION_NONE_RELEASE;
     }
 
+#ifdef RETROFW
+    {
+        extern int retrofw_button_event(int key, int pressed);
+        if (retrofw_button_event((int)key, 0)) {
+            return retval;
+        }
+    }
+#endif
     keyboard_key_released((unsigned long)key);
     return retval;
 }

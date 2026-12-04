@@ -23,6 +23,7 @@ P=build/retrofw/ipk; rm -rf $P; mkdir -p $P/root/home/retrofw/emus/vice/saves $P
   $P/root/home/retrofw/apps/gmenu2x/sections/emulators $P/root/home/retrofw/apps/gmenu2x/sections/emulators.systems
 cp src/x64 $P/root/home/retrofw/emus/vice/x64 && llvm-strip $P/root/home/retrofw/emus/vice/x64 2>/dev/null || strip $P/root/home/retrofw/emus/vice/x64 2>/dev/null || true
 cp build/retrofw/vice/x64.dge build/retrofw/vice/sdl-vicerc build/retrofw/vice/vice.png $P/root/home/retrofw/emus/vice/
+mkdir -p $P/root/home/retrofw/emus/vice/C64 && cp data/C64/sdl_sym.vkm data/C64/sdl_pos.vkm $P/root/home/retrofw/emus/vice/C64/
 cp build/retrofw/vice/vice.lnk $P/root/home/retrofw/apps/gmenu2x/sections/emulators/
 cp build/retrofw/vice/c64.vice.lnk $P/root/home/retrofw/apps/gmenu2x/sections/emulators.systems/
 sed "s/^Version:.*/Version: $VERSION/" build/retrofw/vice/control > $P/control

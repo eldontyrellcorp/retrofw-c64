@@ -274,6 +274,8 @@ static void qm_find_disks(const char *path)
     lib_free(base);
 }
 
+static void bm_load(void);
+
 static void qm_set_game(const char *path)
 {
     const char *slash = strrchr(path, '/');
@@ -285,6 +287,7 @@ static void qm_set_game(const char *path)
     if (dot != NULL) {
         *dot = '\0';
     }
+    bm_load();                  /* this game's button mapping */
 }
 
 /* State file for the current game: <emulator>/saves/<game>.vsf. The game
@@ -305,6 +308,274 @@ static char *qm_state_file(void)
     lib_free(game);
     lib_free(dir);
     return name;
+}
+
+/* ------------------------------------------------------------------------
+   Per-game button mapping (Quick menu > Button mapping).
+   Each handheld button can keep its normal role ("default"), do nothing,
+   act as a joystick direction/fire, or press a C64 key. Saved for every
+   game as <emulator>/saves/<game>.map.
+   ------------------------------------------------------------------------ */
+#include "keyboard.h"
+#include "joystick.h"
+
+enum { BM_DEFAULT, BM_NONE, BM_JOY, BM_KEY };
+
+typedef struct {
+    const char *name;
+    int type;
+    int a, b;            /* BM_JOY: bit; BM_KEY: row, column */
+} bm_value_t;
+
+static const bm_value_t bm_values[] = {
+    { "default", BM_DEFAULT, 0, 0 },
+    { "none", BM_NONE, 0, 0 },
+    { "joy fire", BM_JOY, 16, 0 },
+    { "joy up", BM_JOY, 1, 0 },
+    { "joy down", BM_JOY, 2, 0 },
+    { "joy left", BM_JOY, 4, 0 },
+    { "joy right", BM_JOY, 8, 0 },
+    { "SPACE", BM_KEY, 7, 4 }, { "RETURN", BM_KEY, 0, 1 }, { "RUN/STOP", BM_KEY, 7, 7 },
+    { "F1", BM_KEY, 0, 4 }, { "F3", BM_KEY, 0, 5 }, { "F5", BM_KEY, 0, 6 }, { "F7", BM_KEY, 0, 3 },
+    { "CRSR DOWN", BM_KEY, 0, 7 }, { "CRSR RIGHT", BM_KEY, 0, 2 },
+    { "SHIFT", BM_KEY, 1, 7 }, { "R-SHIFT", BM_KEY, 6, 4 }, { "C=", BM_KEY, 7, 5 }, { "CTRL", BM_KEY, 7, 2 },
+    { "DEL", BM_KEY, 0, 0 }, { "HOME", BM_KEY, 6, 3 },
+    { "A", BM_KEY, 1, 2 }, { "B", BM_KEY, 3, 4 }, { "C", BM_KEY, 2, 4 }, { "D", BM_KEY, 2, 2 },
+    { "E", BM_KEY, 1, 6 }, { "F", BM_KEY, 2, 5 }, { "G", BM_KEY, 3, 2 }, { "H", BM_KEY, 3, 5 },
+    { "I", BM_KEY, 4, 1 }, { "J", BM_KEY, 4, 2 }, { "K", BM_KEY, 4, 5 }, { "L", BM_KEY, 5, 2 },
+    { "M", BM_KEY, 4, 4 }, { "N", BM_KEY, 4, 7 }, { "O", BM_KEY, 4, 6 }, { "P", BM_KEY, 5, 1 },
+    { "Q", BM_KEY, 7, 6 }, { "R", BM_KEY, 2, 1 }, { "S", BM_KEY, 1, 5 }, { "T", BM_KEY, 2, 6 },
+    { "U", BM_KEY, 3, 6 }, { "V", BM_KEY, 3, 7 }, { "W", BM_KEY, 1, 1 }, { "X", BM_KEY, 2, 7 },
+    { "Y", BM_KEY, 3, 1 }, { "Z", BM_KEY, 1, 4 },
+    { "0", BM_KEY, 4, 3 }, { "1", BM_KEY, 7, 0 }, { "2", BM_KEY, 7, 3 }, { "3", BM_KEY, 1, 0 },
+    { "4", BM_KEY, 1, 3 }, { "5", BM_KEY, 2, 0 }, { "6", BM_KEY, 2, 3 }, { "7", BM_KEY, 3, 0 },
+    { "8", BM_KEY, 3, 3 }, { "9", BM_KEY, 4, 0 },
+    { "+", BM_KEY, 5, 0 }, { "-", BM_KEY, 5, 3 }, { ".", BM_KEY, 5, 4 }, { ",", BM_KEY, 5, 7 },
+    { ":", BM_KEY, 5, 5 }, { ";", BM_KEY, 6, 2 }, { "=", BM_KEY, 6, 5 }, { "*", BM_KEY, 6, 1 },
+    { "/", BM_KEY, 6, 7 }, { "@", BM_KEY, 5, 6 }, { "<-", BM_KEY, 7, 1 }, { "^", BM_KEY, 6, 6 },
+};
+#define BM_NUM_VALUES ((int)(sizeof(bm_values) / sizeof(bm_values[0])))
+
+#define BM_NUM_BUTTONS 10
+static const char *bm_button_names[BM_NUM_BUTTONS] = {
+    "Up", "Down", "Left", "Right", "A", "B", "X", "Y", "L", "R"
+};
+static const SDLKey bm_button_keys[BM_NUM_BUTTONS] = {
+    SDLK_UP, SDLK_DOWN, SDLK_LEFT, SDLK_RIGHT,
+    SDLK_LCTRL, SDLK_LALT, SDLK_SPACE, SDLK_LSHIFT, SDLK_TAB, SDLK_BACKSPACE
+};
+
+static int bm_map[BM_NUM_BUTTONS];           /* index into bm_values */
+static int bm_held[BM_NUM_BUTTONS];          /* value applied at press, -1 if none */
+static int bm_held_port[BM_NUM_BUTTONS];
+
+static int bm_joyport(void)
+{
+    int port2 = 0;
+    resources_get_int("JoyDevice2", &port2);
+    return port2 ? 2 : 1;
+}
+
+/* Called by the keyboard driver for every key press/release while playing.
+   Returns 1 when the key was handled by a mapping. */
+int retrofw_button_event(int key, int pressed)
+{
+    int b;
+    const bm_value_t *v;
+
+    for (b = 0; b < BM_NUM_BUTTONS; b++) {
+        if ((int)bm_button_keys[b] == key) {
+            break;
+        }
+    }
+    if (b == BM_NUM_BUTTONS) {
+        return 0;
+    }
+#ifdef RETROFW_SELFTEST
+    fprintf(stderr, "[bm] button %d %s map=%d held=%d\n", b, pressed ? "down" : "up", bm_map[b], bm_held[b]);
+#endif
+    if (pressed) {
+        if (bm_map[b] == 0) {
+            bm_held[b] = -1;
+            return 0;                    /* default: normal handling */
+        }
+        bm_held[b] = bm_map[b];
+        bm_held_port[b] = bm_joyport();
+        v = &bm_values[bm_map[b]];
+        if (v->type == BM_JOY) {
+            joystick_set_value_or(bm_held_port[b], (BYTE)v->a);
+        } else if (v->type == BM_KEY) {
+            keyboard_set_keyarr(v->a, v->b, 1);
+        }
+        return 1;
+    }
+    /* release what the press did, even if the mapping changed meanwhile */
+    if (bm_held[b] <= 0) {
+        return 0;
+    }
+    v = &bm_values[bm_held[b]];
+    if (v->type == BM_JOY) {
+        joystick_set_value_and(bm_held_port[b], (BYTE)~v->a);
+    } else if (v->type == BM_KEY) {
+        keyboard_set_keyarr(v->a, v->b, 0);
+    }
+    bm_held[b] = -1;
+    return 1;
+}
+
+static char *bm_map_file(void)
+{
+    char *state = qm_state_file();          /* .../saves/<game>.vsf */
+    char *dot = strrchr(state, '.');
+    char *name;
+
+    *dot = '\0';
+    name = util_concat(state, ".map", NULL);
+    lib_free(state);
+    return name;
+}
+
+static void bm_load(void)
+{
+    char *name = bm_map_file();
+    FILE *f = fopen(name, "r");
+    char line[128];
+    int b, i;
+
+    for (b = 0; b < BM_NUM_BUTTONS; b++) {
+        bm_map[b] = 0;
+    }
+    lib_free(name);
+    if (f == NULL) {
+        return;
+    }
+    while (fgets(line, sizeof(line), f)) {
+        char *eq = strchr(line, '=');
+        if (eq == NULL) {
+            continue;
+        }
+        *eq++ = '\0';
+        eq[strcspn(eq, "\r\n")] = '\0';
+        for (b = 0; b < BM_NUM_BUTTONS; b++) {
+            if (!strcmp(line, bm_button_names[b])) {
+                for (i = 0; i < BM_NUM_VALUES; i++) {
+                    if (!strcmp(eq, bm_values[i].name)) {
+                        bm_map[b] = i;
+                    }
+                }
+            }
+        }
+    }
+    fclose(f);
+}
+
+static void bm_save(void)
+{
+    char *name = bm_map_file();
+    FILE *f;
+    int b, custom = 0;
+
+    for (b = 0; b < BM_NUM_BUTTONS; b++) {
+        custom |= bm_map[b] != 0;
+    }
+    if (!custom) {
+        remove(name);                   /* all default: no file needed */
+    } else if ((f = fopen(name, "w")) != NULL) {
+        for (b = 0; b < BM_NUM_BUTTONS; b++) {
+            fprintf(f, "%s=%s\n", bm_button_names[b], bm_values[bm_map[b]].name);
+        }
+        fflush(f);
+        fsync(fileno(f));
+        fclose(f);
+    }
+    lib_free(name);
+}
+
+/* One submenu per button listing all the values; data = button << 8 | value */
+static ui_menu_entry_t *bm_value_menus[BM_NUM_BUTTONS];
+
+static UI_MENU_CALLBACK(bm_value_callback)
+{
+    int b = vice_ptr_to_int(param) >> 8, v = vice_ptr_to_int(param) & 0xff;
+
+    if (activated) {
+        bm_map[b] = v;
+        bm_save();
+    }
+    return bm_map[b] == v ? sdl_menu_text_tick : NULL;
+}
+
+static UI_MENU_CALLBACK(bm_button_callback)
+{
+    static char text[32];
+    int b;
+
+    for (b = 0; b < BM_NUM_BUTTONS; b++) {
+        if (param == (ui_callback_data_t)bm_value_menus[b]) {
+            break;
+        }
+    }
+    if (b == BM_NUM_BUTTONS) {
+        return "->";
+    }
+    snprintf(text, sizeof(text), "-> %s", bm_values[bm_map[b]].name);
+    return text;
+}
+
+static UI_MENU_CALLBACK(bm_reset_callback)
+{
+    int b;
+
+    if (activated) {
+        for (b = 0; b < BM_NUM_BUTTONS; b++) {
+            bm_map[b] = 0;
+        }
+        bm_save();
+    }
+    return NULL;
+}
+
+static ui_menu_entry_t bm_menu[BM_NUM_BUTTONS + 3];
+
+static void bm_menu_create(void)
+{
+    static const char *labels[BM_NUM_BUTTONS] = {
+        /* same width, so the values line up */
+        "D-pad up   ", "D-pad down ", "D-pad left ", "D-pad right",
+        "Button A   ", "Button B   ", "Button X   ", "Button Y   ", "Button L   ", "Button R   "
+    };
+    int b, v;
+
+    for (b = 0; b < BM_NUM_BUTTONS; b++) {
+        ui_menu_entry_t *m = lib_calloc(BM_NUM_VALUES + 1, sizeof(ui_menu_entry_t));
+        for (v = 0; v < BM_NUM_VALUES; v++) {
+            m[v].string = (char *)bm_values[v].name;
+            m[v].type = MENU_ENTRY_RESOURCE_RADIO;
+            m[v].callback = bm_value_callback;
+            m[v].data = int_to_void_ptr((b << 8) | v);
+        }
+        m[BM_NUM_VALUES].string = NULL;
+        m[BM_NUM_VALUES].type = MENU_ENTRY_TEXT;
+        bm_value_menus[b] = m;
+
+        bm_menu[b].string = (char *)labels[b];
+        bm_menu[b].type = MENU_ENTRY_SUBMENU;
+        bm_menu[b].callback = bm_button_callback;
+        bm_menu[b].data = (ui_callback_data_t)m;
+        bm_held[b] = -1;
+    }
+    bm_menu[b].string = "";
+    bm_menu[b].type = MENU_ENTRY_TEXT;
+    bm_menu[b].callback = seperator_callback;
+    bm_menu[b].data = NULL;
+    b++;
+    bm_menu[b].string = "Reset to default";
+    bm_menu[b].type = MENU_ENTRY_OTHER;
+    bm_menu[b].callback = bm_reset_callback;
+    bm_menu[b].data = NULL;
+    b++;
+    bm_menu[b].string = NULL;
+    bm_menu[b].type = MENU_ENTRY_TEXT;
 }
 
 static UI_MENU_CALLBACK(qm_load_game_callback)
@@ -488,6 +759,10 @@ static const ui_menu_entry_t x64_quick_menu[] = {
       MENU_ENTRY_OTHER,
       qm_load_state_callback,
       NULL },
+    { "Button mapping",
+      MENU_ENTRY_SUBMENU,
+      submenu_callback,
+      (ui_callback_data_t)bm_menu },
     SDL_MENU_ITEM_SEPARATOR,
     { "Joystick",
       MENU_ENTRY_OTHER,
@@ -537,6 +812,7 @@ int c64ui_init(void)
 
 #ifdef RETROFW
     sdl_ui_set_menu_params = x64ui_set_menu_params;
+    bm_menu_create();
     {
         /* VICE puts its temporary files in <emulator>/tmp */
         char *tmpdir = util_concat(archdep_boot_path(), "/tmp", NULL);
