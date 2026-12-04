@@ -42,6 +42,84 @@
 
 static menu_draw_t *menu_draw;
 static char *last_selected_file = NULL;
+
+#ifdef RETROFW
+/* Remember the folder (and file) last picked in the file browser across
+   sessions, in "lastdir" next to the emulator. The process working directory
+   is always restored after browsing, so the emulator's own relative paths
+   (hotkeys, fliplist, autostart image...) keep pointing to its folder. */
+#include <stdio.h>
+#include <unistd.h>
+#include <sys/stat.h>
+
+static char *browse_dir = NULL;
+
+static char *lastdir_file_name(void)
+{
+    return util_concat(archdep_boot_path(), "/lastdir", NULL);
+}
+
+static int is_dir(const char *path)
+{
+    struct stat st;
+    return path && stat(path, &st) == 0 && S_ISDIR(st.st_mode);
+}
+
+static void browse_dir_load(void)
+{
+    char *name;
+    FILE *f;
+    char line[1024];
+
+    if (browse_dir != NULL) {
+        return;
+    }
+    name = lastdir_file_name();
+    f = fopen(name, "r");
+    lib_free(name);
+    if (f != NULL) {
+        if (fgets(line, sizeof(line), f)) {
+            line[strcspn(line, "\r\n")] = '\0';
+            if (is_dir(line)) {
+                browse_dir = lib_stralloc(line);
+                if (fgets(line, sizeof(line), f)) {
+                    line[strcspn(line, "\r\n")] = '\0';
+                    if (line[0] && last_selected_file == NULL) {
+                        last_selected_file = lib_stralloc(line);
+                    }
+                }
+            }
+        }
+        fclose(f);
+    }
+    if (browse_dir == NULL) {
+        /* first start: the usual RetroFW ROM folders */
+        if (is_dir("/home/retrofw/roms/c64")) {
+            browse_dir = lib_stralloc("/home/retrofw/roms/c64");
+        } else if (is_dir("/home/retrofw/roms")) {
+            browse_dir = lib_stralloc("/home/retrofw/roms");
+        }
+    }
+}
+
+static void browse_dir_save(const char *dir, const char *file)
+{
+    char *name;
+    FILE *f;
+
+    lib_free(browse_dir);
+    browse_dir = lib_stralloc(dir);
+    name = lastdir_file_name();
+    f = fopen(name, "w");
+    lib_free(name);
+    if (f != NULL) {
+        fprintf(f, "%s\n%s\n", dir, file ? file : "");
+        fflush(f);
+        fsync(fileno(f));
+        fclose(f);
+    }
+}
+#endif
 static int last_selected_pos = 0;
 
 #define SDL_FILEREQ_META_FILE 0
@@ -348,8 +426,20 @@ char* sdl_ui_file_selection_dialog(const char* title, ui_menu_filereq_mode_t mod
     ioutil_getcwd(current_dir, maxpathlen);
     backup_dir = lib_stralloc(current_dir);
 
+#ifdef RETROFW
+    browse_dir_load();
+    if (browse_dir != NULL && ioutil_chdir(browse_dir) == 0) {
+        ioutil_getcwd(current_dir, maxpathlen);
+    }
+#endif
+
     directory = ioutil_opendir(current_dir);
     if (directory == NULL) {
+#ifdef RETROFW
+        ioutil_chdir(backup_dir);
+        lib_free(backup_dir);
+        lib_free(current_dir);
+#endif
         return NULL;
     }
 
@@ -517,6 +607,13 @@ char* sdl_ui_file_selection_dialog(const char* title, ui_menu_filereq_mode_t mod
         }
     }
     ioutil_closedir(directory);
+#ifdef RETROFW
+    if (retval != NULL) {
+        browse_dir_save(current_dir, (mode == FILEREQ_MODE_CHOOSE_FILE) ? last_selected_file : NULL);
+    }
+    /* always come back to the emulator's folder */
+    ioutil_chdir(backup_dir);
+#endif
     lib_free(current_dir);
     lib_free(backup_dir);
 

@@ -56,6 +56,10 @@
 #include "util.h"
 #include "vice-event.h"
 
+#ifdef RETROFW
+#include <unistd.h>
+#endif
+
 #ifdef DBGRESOURCES
 #define DBG(x)  printf x
 #else
@@ -1400,7 +1404,16 @@ int resources_save(const char *fname)
         ioutil_remove(backup_name);
     }
 
+#ifdef RETROFW
+    /* Handhelds are often switched off without a clean shutdown: flush the
+       file to the SD card now, or the "saved" settings are lost. */
+    fflush(out_file);
+    fsync(fileno(out_file));
+#endif
     fclose(out_file);
+#ifdef RETROFW
+    sync();
+#endif
     lib_free(backup_name);
     lib_free(default_name);
     return 0;

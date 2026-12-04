@@ -1,0 +1,6 @@
+#!/bin/sh
+# VICE C64 for RetroFW: run from the emulator folder (settings, saves and
+# the "lastdir" file live here) and flush everything to the SD card on exit.
+cd "$(dirname "$0")"
+./x64 "$@" > vice_log.txt 2>&1
+sync

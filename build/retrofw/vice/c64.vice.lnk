@@ -1,0 +1,5 @@
+title=C64 (VICE)
+description=Commodore 64 Emulator
+exec=/home/retrofw/emus/vice/x64.dge
+icon=/home/retrofw/emus/vice/vice.png
+clock=600

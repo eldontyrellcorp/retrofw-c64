@@ -189,6 +189,14 @@ int main_program(int argc, char **argv)
     if (!ishelp) {
         /* Load the user's default configuration file.  */
         if (resources_load(NULL) < 0) {
+#ifdef RETROFW
+            /* One value that can't be applied (e.g. an option this build
+               doesn't have) must not throw away all the other saved
+               settings: keep what was loaded. */
+            log_warning(LOG_DEFAULT, "Some saved settings could not be applied; the others are kept.");
+        }
+        if (0) {
+#endif
             /* The resource file might contain errors, and thus certain
             resources might have been initialized anyway.  */
             if (resources_set_defaults() < 0) {

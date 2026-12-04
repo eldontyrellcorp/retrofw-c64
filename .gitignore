@@ -3,3 +3,5 @@
 *.a
 *.elf
 SDLVICE-dingoo-2.4.33/
+build/retrofw/ipk/
+build/retrofw/*.ipk

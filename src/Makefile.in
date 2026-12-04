@@ -2880,7 +2880,7 @@ svnversion.h: svnversion.h.indirect
 @NATIVE_TOOLS_FALSE@	$(SHELL) $(srcdir)/palette2c.sh <$(top_srcdir)/data/C64/ptoing.vpl vicii_ptoing_vpl.h "unsigned char vicii_ptoing_vpl[]"
 
 @NATIVE_TOOLS_FALSE@vicii_rgb_vpl.h: $(EMBEDDED_DEPENDS)
-@NATIVE_TOOLS_FALSE@	$(SHELL) $(srcdir)/palette2c.sh <$(top_srcdir)/data/C64/rgb.vpl vicii_rgb_vpl.h "unsigned char vicii_ptoing_vpl[]"
+@NATIVE_TOOLS_FALSE@	$(SHELL) $(srcdir)/palette2c.sh <$(top_srcdir)/data/C64/rgb.vpl vicii_rgb_vpl.h "unsigned char vicii_rgb_vpl[]"
 
 @NATIVE_TOOLS_FALSE@vicii_vice_vpl.h: $(EMBEDDED_DEPENDS)
 @NATIVE_TOOLS_FALSE@	$(SHELL) $(srcdir)/palette2c.sh <$(top_srcdir)/data/C64/vice.vpl vicii_vice_vpl.h "unsigned char vicii_vice_vpl[]"

@@ -176,6 +176,59 @@ void ui_dispatch_next_event(void)
 #endif
 
 /* Main event handler */
+
+#ifdef RETROFW_SELFTEST
+/* Desktop smoke-test only (never in device builds): replays a button script
+   from $RETROFW_SCRIPT, e.g. "wait:3000,tap:SELECT,shot:/tmp/a.bmp,quit". */
+#include <stdlib.h>
+#include <string.h>
+static SDLKey selftest_key(const char *n)
+{
+    static const struct { const char *n; SDLKey k; } t[] = {
+        {"UP",SDLK_UP},{"DOWN",SDLK_DOWN},{"LEFT",SDLK_LEFT},{"RIGHT",SDLK_RIGHT},
+        {"A",SDLK_LCTRL},{"B",SDLK_LALT},{"X",SDLK_SPACE},{"Y",SDLK_LSHIFT},
+        {"L",SDLK_TAB},{"R",SDLK_BACKSPACE},{"SELECT",SDLK_ESCAPE},{"START",SDLK_RETURN},
+        {"POWER",SDLK_END}};
+    unsigned i;
+    for (i = 0; i < sizeof(t)/sizeof(t[0]); i++) if (!strcmp(t[i].n, n)) return t[i].k;
+    return SDLK_UNKNOWN;
+}
+static void selftest_push(SDLKey k, int down)
+{
+    SDL_Event e; memset(&e, 0, sizeof(e));
+    e.type = down ? SDL_KEYDOWN : SDL_KEYUP;
+    e.key.state = down ? SDL_PRESSED : SDL_RELEASED;
+    e.key.keysym.sym = k;
+    SDL_PushEvent(&e);
+}
+void retrofw_selftest_step(void)
+{
+    static char *script = NULL, *cur = NULL;
+    static Uint32 next = 0;
+    if (!script) { const char *s = getenv("RETROFW_SCRIPT"); if (!s) return; script = cur = strdup(s); next = SDL_GetTicks(); }
+    if (!cur || !*cur || SDL_GetTicks() < next) return;
+    {
+        char tok[300]; size_t n = strcspn(cur, ","); char *arg;
+        if (n > 299) n = 299;
+        memcpy(tok, cur, n); tok[n] = 0; cur += n; if (*cur == ',') cur++;
+        arg = strchr(tok, ':'); if (arg) *arg++ = 0;
+        fprintf(stderr, "[selftest] %s %s\n", tok, arg ? arg : "");
+        if (!strcmp(tok, "wait")) next = SDL_GetTicks() + atoi(arg);
+        else if (!strcmp(tok, "down")) selftest_push(selftest_key(arg), 1);
+        else if (!strcmp(tok, "up")) selftest_push(selftest_key(arg), 0);
+        else if (!strcmp(tok, "tap")) {
+            /* press now, release at the next step */
+            char *c2; size_t l, r; char up[64];
+            selftest_push(selftest_key(arg), 1); next = SDL_GetTicks() + 100;
+            snprintf(up, sizeof(up), "up:%s,", arg); l = strlen(up); r = strlen(cur);
+            c2 = malloc(l + r + 1); memcpy(c2, up, l); memcpy(c2 + l, cur, r + 1); cur = c2;
+        }
+        else if (!strcmp(tok, "shot")) SDL_SaveBMP(SDL_GetVideoSurface(), arg);
+        else if (!strcmp(tok, "quit")) exit(0);
+    }
+}
+#endif
+
 ui_menu_action_t ui_dispatch_events(void)
 {
     SDL_Event e;
@@ -429,6 +482,9 @@ ui_menu_action_t ui_dispatch_events(void)
         }
     }
 #else
+#ifdef RETROFW_SELFTEST
+    retrofw_selftest_step();
+#endif
     while (SDL_PollEvent(&e)) {
         switch (e.type) {
             case SDL_KEYDOWN:

@@ -1,0 +1,10 @@
+Package: vice-c64
+Version: VERSION
+Description: VICE 2.4 C64 emulator for RetroFW, with quick menu, per-game save states and working settings
+Section: emus
+Priority: optional
+Maintainer: vice-retrofw
+Architecture: mipsel
+Homepage: https://vice-emu.sourceforge.io/
+Depends:
+Source: https://github.com/retrofw/vice

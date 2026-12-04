@@ -242,9 +242,21 @@ static void sdl_ui_menu_redraw(ui_menu_entry_t *menu, const char *title, int off
     }
 }
 
+#ifdef RETROFW
+/* separators (empty text lines) are not selectable */
+static int sdl_ui_menu_is_separator(ui_menu_entry_t *item)
+{
+    return item->type == MENU_ENTRY_TEXT && item->string != NULL && item->string[0] == '\0';
+}
+#endif
+
 static ui_menu_retval_t sdl_ui_menu_display(ui_menu_entry_t *menu, const char *title, int allow_mapping)
 {
     int num_items = 0, cur = 0, cur_old = -1, cur_offset = 0, in_menu = 1, redraw = 1;
+    ui_menu_action_t action;
+#ifdef RETROFW
+    int skips;
+#endif
     int *value_offsets = NULL;
     ui_menu_retval_t menu_retval = MENU_RETVAL_DEFAULT;
 
@@ -272,7 +284,12 @@ static ui_menu_retval_t sdl_ui_menu_display(ui_menu_entry_t *menu, const char *t
         sdl_ui_display_cursor(cur, cur_old);
         sdl_ui_refresh();
 
-        switch (sdl_ui_menu_poll_input()) {
+        action = sdl_ui_menu_poll_input();
+#ifdef RETROFW
+        skips = 0;
+skip_separator:
+#endif
+        switch (action) {
             case MENU_ACTION_UP:
                 cur_old = cur;
                 if (cur > 0) {
@@ -333,6 +350,12 @@ static ui_menu_retval_t sdl_ui_menu_display(ui_menu_entry_t *menu, const char *t
                 SDL_Delay(10);
                 break;
         }
+#ifdef RETROFW
+        if ((action == MENU_ACTION_UP || action == MENU_ACTION_DOWN) && in_menu
+            && sdl_ui_menu_is_separator(&menu[cur + cur_offset]) && ++skips < num_items) {
+            goto skip_separator;
+        }
+#endif
     }
 
     lib_free(value_offsets);
@@ -381,7 +404,11 @@ static void sdl_ui_trap(WORD addr, void *data)
     sdl_ui_activate_pre_action();
 
     if (data == NULL) {
+#ifdef RETROFW
+        sdl_ui_menu_display(main_menu, "C64  -  RetroFW", 1);
+#else
         sdl_ui_menu_display(main_menu, "VICE main menu", 1);
+#endif
     } else {
         sdl_ui_init_draw_params();
         sdl_ui_menu_item_activate((ui_menu_entry_t *)data);
@@ -619,7 +646,14 @@ static int sdl_ui_readline_input(SDLKey *key, SDLMod *mod, Uint16 *c_uni)
                 break;
         }
 #else
+#ifdef RETROFW_SELFTEST
+        {
+            extern void retrofw_selftest_step(void);
+            do { retrofw_selftest_step(); if (SDL_PollEvent(&e)) break; SDL_Delay(5); } while (1);
+        }
+#else
         SDL_WaitEvent(&e);
+#endif
 
         switch (e.type) {
             case SDL_KEYDOWN:
@@ -942,11 +976,36 @@ ui_menu_action_t sdl_ui_menu_poll_input(void)
     return retval;
 }
 
+#ifdef RETROFW
+/* RetroFW look: the selected line is shown as a full-width highlight bar.
+   The highlighted row is tracked here; any screen clear resets it. */
+static int highlight_row = -1;
+
+static void sdl_ui_invert_row(int row)
+{
+    int x;
+    for (x = 0; x < menu_draw.max_text_x; ++x) {
+        sdl_ui_invert_char(x, row);
+    }
+}
+#endif
+
 void sdl_ui_display_cursor(int pos, int old_pos)
 {
     const char c_erase = ' ';
     const char c_cursor = '>';
 
+#ifdef RETROFW
+    if (highlight_row == pos + MENU_FIRST_Y) {
+        return;
+    }
+    if (highlight_row >= 0) {
+        sdl_ui_invert_row(highlight_row);
+    }
+    highlight_row = pos + MENU_FIRST_Y;
+    sdl_ui_invert_row(highlight_row);
+    return;
+#endif
     if (pos == old_pos) {
         return;
     }
@@ -1015,7 +1074,21 @@ int sdl_ui_print_center(const char *text, int pos_y)
 int sdl_ui_display_title(const char *title)
 {
     int dummy = 0;
+#ifdef RETROFW
+    /* title bar: centred, inverted, full width */
+    int len = (int)strlen(title), r;
+    int x = (menu_draw.max_text_x - len) / 2;
+    if (x < 0) {
+        x = 0;
+    }
+    r = sdl_ui_print_wrap(title, x, &dummy);
+    if (dummy == 0) {
+        sdl_ui_invert_row(0);
+    }
+    return r;
+#else
     return sdl_ui_print_wrap(title, 0, &dummy);
+#endif
 }
 
 void sdl_ui_invert_char(int pos_x, int pos_y)
@@ -1060,6 +1133,10 @@ void sdl_ui_clear(void)
 {
     int x, y;
     const char c = ' ';
+
+#ifdef RETROFW
+    highlight_row = -1;
+#endif
 
     for (y = 0; y < menu_draw.max_text_y; ++y) {
         for (x = 0; x < menu_draw.max_text_x; ++x) {
